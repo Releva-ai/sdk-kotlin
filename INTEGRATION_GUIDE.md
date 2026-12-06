@@ -49,7 +49,7 @@ Add to your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.Releva-ai:sdk-kotlin:1.8.0")
+    implementation("com.github.Releva-ai:sdk-kotlin:1.9.0")
 }
 ```
 
@@ -57,7 +57,7 @@ Or in `build.gradle`:
 
 ```groovy
 dependencies {
-    implementation 'com.github.Releva-ai:sdk-kotlin:1.8.0'
+    implementation 'com.github.Releva-ai:sdk-kotlin:1.9.0'
 }
 ```
 
@@ -464,13 +464,17 @@ The SDK supports three types of navigation:
 ```kotlin
 dependencies {
     // Firebase
-    implementation("com.google.firebase:firebase-messaging:23.4.0")
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     // Required for push notifications
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 ```
+
+The BoM resolves `firebase-messaging` to 26.0.2, which the SDK is built and tested against.
+Cloud Messaging 26 requires `minSdk` 24, the same floor this guide's prerequisites already set.
 
 3. Add POST_NOTIFICATIONS permission to AndroidManifest.xml (Android 13+):
 
@@ -527,6 +531,12 @@ class MyFirebaseMessagingService : RelevaFirebaseMessagingService() {
     }
 }
 ```
+
+`onPushTokenGenerated` is driven by `FirebaseMessagingService.onNewToken`, which Cloud Messaging
+25.1.0 deprecated in favour of `onRegistered`. `onRegistered` reports a Firebase installation id
+rather than an FCM registration token, and fires only for an app that opts into that registration
+mode with the `firebase_messaging_installation_id_enabled` manifest meta-data, which is off by
+default. Releva registers FCM registration tokens, so leave that meta-data unset.
 
 ### 5.3: Register Service in AndroidManifest.xml
 

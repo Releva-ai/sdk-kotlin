@@ -53,8 +53,11 @@ android {
 dependencies {
     // Kotlin
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.20")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    // firebase-common, via firebase-messaging below, has an api edge on
+    // kotlinx-coroutines-play-services 1.10.2, so core resolves to 1.10.2 whatever is declared
+    // here; -test links against core's internals and is supported only at the matching version.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     // AndroidX
     implementation("androidx.core:core-ktx:1.12.0")
@@ -71,16 +74,17 @@ dependencies {
     // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Firebase (optional - for push notifications)
-    compileOnly("com.google.firebase:firebase-messaging:23.4.0")
+    // Firebase (optional - for push notifications). 26.0.2 is what Firebase Android BoM 35.2.0
+    // resolves firebase-messaging to.
+    compileOnly("com.google.firebase:firebase-messaging:26.0.2")
 
     // Testing
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
     // Firebase Messaging is compileOnly for consumers, but the FCM service's own tests
     // need RemoteMessage on the test classpath to drive onMessageReceived.
-    testImplementation("com.google.firebase:firebase-messaging:23.4.0")
+    testImplementation("com.google.firebase:firebase-messaging:26.0.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
@@ -91,7 +95,7 @@ publishing {
         create<MavenPublication>("release") {
             groupId = "ai.releva"
             artifactId = "releva-sdk"
-            version = "1.8.0"
+            version = "1.9.0"
 
             afterEvaluate {
                 from(components["release"])
