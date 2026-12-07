@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Build-only: no public API is added, removed or deprecated, and nothing changes at runtime.
+
+### Build
+
+- **`releva-sdk` configures its Kotlin compiler options through the `compilerOptions` DSL.**
+  The `android { kotlinOptions { } }` block is an error under Kotlin Gradle Plugin 2.3, which
+  broke host apps that build this module from source with their own Kotlin plugin rather than
+  consuming the JitPack artifact — the script failed to compile at configuration time, before
+  any task ran. The JVM target is still 1.8, matching `compileOptions`, and this repo stays on
+  Kotlin 2.0.21; the DSL has been available since 2.0.
+
 ## 1.8.0
 
 MINOR: adds public API; nothing is removed or changes behaviour for existing callers.
