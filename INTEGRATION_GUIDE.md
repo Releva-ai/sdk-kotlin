@@ -464,8 +464,7 @@ The SDK supports three types of navigation:
 ```kotlin
 dependencies {
     // Firebase
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
-    implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-messaging:26.0.2")
 
     // Required for push notifications
     implementation("androidx.core:core-ktx:1.12.0")
@@ -473,8 +472,11 @@ dependencies {
 }
 ```
 
-The BoM resolves `firebase-messaging` to 26.0.2, which the SDK is built and tested against.
-Cloud Messaging 26 requires `minSdk` 24, the same floor this guide's prerequisites already set.
+`26.0.2` is the version the SDK is built and tested against. Cloud Messaging 26 requires `minSdk` 24,
+the same floor this guide's prerequisites already set.
+
+If your app already uses the Firebase BoM, you can keep it. Do not move it to 35.x just for this SDK:
+that BoM brings `firebase-analytics` and `firebase-auth` builds that need Kotlin 2.3 or later.
 
 3. Add POST_NOTIFICATIONS permission to AndroidManifest.xml (Android 13+):
 
@@ -536,7 +538,10 @@ class MyFirebaseMessagingService : RelevaFirebaseMessagingService() {
 25.1.0 deprecated in favour of `onRegistered`. `onRegistered` reports a Firebase installation id
 rather than an FCM registration token, and fires only for an app that opts into that registration
 mode with the `firebase_messaging_installation_id_enabled` manifest meta-data, which is off by
-default. Releva registers FCM registration tokens, so leave that meta-data unset.
+default. Releva registers FCM registration tokens, so leave that meta-data unset. Leaving it unset also keeps
+the launch-time `FirebaseMessaging.getInstance().token` call in this guide working: Cloud Messaging
+25.1.0 deprecated `getToken`, and with that meta-data enabled it returns a failed `Task`, so the
+`addOnSuccessListener` never fires.
 
 ### 5.3: Register Service in AndroidManifest.xml
 
