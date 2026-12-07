@@ -1,8 +1,40 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
-Build-only: no public API is added, removed or deprecated, and nothing changes at runtime.
+MINOR: no public API is added, removed or deprecated, and the documented Kotlin requirement stays
+2.0+ — but the SDK is now built against Firebase Cloud Messaging 26 and its declared Kotlin
+Coroutines version moves from 1.7.3 to 1.10.2, which is a floor raise for anything that resolves
+coroutines through this SDK. Coroutines 1.10.2 requires `kotlin-stdlib` 2.1, so Kotlin 2.0+ is now
+enforced in practice; an app that built against 1.8.0 on Kotlin 1.9 will no longer compile.
+
+### Changed
+
+- **Firebase Cloud Messaging is now 26.0.2, up from 23.4.0.** Android has no Firebase "13": the
+  coordinated release that shipped alongside firebase-ios-sdk 13.0.0 is Firebase Android BoM
+  35.0.0, and BoM 35.2.0 — the current line — maps `firebase-messaging` to 26.0.2. It stays
+  `compileOnly`, so the SDK still pulls no Firebase artifact into an integrator's build; the
+  version pinned here is what the SDK is compiled and unit-tested against.
+
+  `RelevaFirebaseMessagingService` needed no change. Cloud Messaging 24, 25 and 26 removed nothing
+  it uses: `RemoteMessage.getFrom()`, `getData()` and `getNotification()` are all present and
+  undeprecated, as is the public `RemoteMessage(Bundle)` constructor its tests build messages with.
+  The series raised `compileSdk` to 34 and `minSdkVersion` to 21 (24.0.0), 23 (25.0.0) and 24
+  (26.0.0), and dropped the KTX modules (25.0.0). This module already sets `compileSdk` 35 and
+  `minSdk` 24 and never used KTX, so none of it applies.
+
+  **Integrators:** `firebase-messaging` is yours to declare, so moving the SDK does not move you.
+  `INTEGRATION_GUIDE.md` now shows `firebase-messaging:26.0.2`. Cloud Messaging 26 requires
+  `minSdk` 24, the same floor the SDK has always set. The SDK does not need Firebase BoM 35.x, and
+  that BoM moves `firebase-analytics` and `firebase-auth` to builds that need Kotlin 2.3 or later,
+  so an app on an older Kotlin should keep its current BoM.
+
+- **Kotlin Coroutines is now 1.10.2, up from 1.7.3.** This is forced rather than chosen:
+  `firebase-common` 23.0.0, which `firebase-messaging` 26.0.2 brings in, has an api edge on
+  `kotlinx-coroutines-play-services` 1.10.2, so `kotlinx-coroutines-core` resolves to 1.10.2 on
+  the compile and test classpaths whatever this module declares. `kotlinx-coroutines-test` links
+  against core's internals and is supported only at the matching version, so core, android and
+  test are pinned together at 1.10.2 rather than left to resolve into a split classpath.
 
 ### Build
 
@@ -12,6 +44,18 @@ Build-only: no public API is added, removed or deprecated, and nothing changes a
   consuming the JitPack artifact — the script failed to compile at configuration time, before
   any task ran. The JVM target is still 1.8, matching `compileOptions`, and this repo stays on
   Kotlin 2.0.21; the DSL has been available since 2.0.
+
+### Notes
+
+- **`FirebaseMessagingService.onNewToken` is deprecated upstream, and the SDK keeps overriding it
+  deliberately.** Cloud Messaging 25.1.0 deprecated `onNewToken` in favour of `onRegistered`, which
+  reports a Firebase installation id rather than an FCM registration token and fires only for an app
+  that opts into that registration mode with the `firebase_messaging_installation_id_enabled`
+  manifest meta-data, off by default. Releva registers FCM registration tokens, so switching
+  `onPushTokenGenerated` to `onRegistered` would send the wrong identifier; `onNewToken` remains the
+  callback that fires for an ordinary integration. `getToken` was deprecated in the same release and
+  returns a failed `Task` when that meta-data is enabled.
+
 
 ## 1.8.0
 
