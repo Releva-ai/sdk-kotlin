@@ -36,6 +36,15 @@ enforced in practice; an app that built against 1.8.0 on Kotlin 1.9 will no long
   against core's internals and is supported only at the matching version, so core, android and
   test are pinned together at 1.10.2 rather than left to resolve into a split classpath.
 
+### Build
+
+- **`releva-sdk` configures its Kotlin compiler options through the `compilerOptions` DSL.**
+  The `android { kotlinOptions { } }` block is an error under Kotlin Gradle Plugin 2.3, which
+  broke host apps that build this module from source with their own Kotlin plugin rather than
+  consuming the JitPack artifact — the script failed to compile at configuration time, before
+  any task ran. The JVM target is still 1.8, matching `compileOptions`, and this repo stays on
+  Kotlin 2.0.21; the DSL has been available since 2.0.
+
 ### Notes
 
 - **`FirebaseMessagingService.onNewToken` is deprecated upstream, and the SDK keeps overriding it
@@ -46,6 +55,7 @@ enforced in practice; an app that built against 1.8.0 on Kotlin 1.9 will no long
   `onPushTokenGenerated` to `onRegistered` would send the wrong identifier; `onNewToken` remains the
   callback that fires for an ordinary integration. `getToken` was deprecated in the same release and
   returns a failed `Task` when that meta-data is enabled.
+
 
 ## 1.8.0
 
