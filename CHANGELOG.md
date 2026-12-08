@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.10.0
+
+MINOR: no public API is added, removed or deprecated, but **every popup, flyout and bar in
+production now looks different** — the close control is drawn over the content instead of having
+space reserved for it. Verified with the popup, bar, flyout and close-control groups in
+`BannerChromeTest.kt`; not verified on a physical device.
+
+### Changed
+
+- **The close control is drawn OVER the content; the space reserved for it is gone.** A popup and
+  a flyout reserved a band above their content (the control's margin, its painted side and the
+  margin again — 48dp at the default `closeFontSize`), and a bar reserved a 42dp gutter at the end
+  of its content. A full-bleed creative therefore got a strip painted in the card's colour above
+  it, with the ✕ sitting in the strip, and the author had no way to remove it. **This changes every
+  popup, flyout and bar in production**, and is the cross-SDK decision taken for sdk-swift,
+  sdk-react-native and sdk-flutter at the same time; the web SDK (`magellan-sdk-js` `render.js`)
+  has never reserved space, and Airship raises its dismiss button over media-first templates the
+  same way.
+
+  - **popup and flyout:** no band. The content starts at the card's top edge, exactly where it
+    would be with no close control. Insets that exist for other reasons stay — the flyout's
+    status-bar clearance, and the popup card's own placement inside the system bars.
+  - **bar:** no gutter. The content's end padding is the bar's own 16dp start padding, and the
+    width the design is rendered to fit grows by the difference. The control's position logic is
+    untouched, including the pullback that keeps it on screen when an offset carries a full-width
+    card off the window — it still moves the control, it just no longer pads the content.
+  - **the control itself is unchanged:** same position, painted size, `cssStyles` keys and tap
+    target (≥48dp), and it is above the content in z-order on all three types, so one tap on it
+    dismisses the banner and never reaches the design underneath. Content that scrolls passes
+    beneath it.
+
+  There is no new setting and no `cssStyles` key for this. An author who wants copy held clear
+  adds top or end padding to the design's first row, as on web — that padding is painted in the
+  design's own colour, so it is never a white strip.
+
+  **Static (inline) banners have no close control and are unaffected.**
+
 ## 1.9.0
 
 MINOR: no public API is added, removed or deprecated, and the documented Kotlin requirement stays
