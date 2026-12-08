@@ -666,7 +666,7 @@ class BannerDisplayManager(
         val statusBarPad = if (verticalGravity == Gravity.TOP) getStatusBarHeight(ctx) else 0
 
         // The card: transparent and edge to edge until the author says otherwise.
-        val barLayout = FrameLayout(ctx).apply {
+        val barLayout = CloseRingCardLayout(ctx).apply {
             elevation = 10 * dp
             // The bar is an overlay drawn OVER the app, and a touch no view consumes is handed to
             // whatever is beneath it: device QA found a tap on a bar's body opening the screen
@@ -696,7 +696,7 @@ class BannerDisplayManager(
             chrome.contentGravity ?: DEFAULT_CHILD_GRAVITY
         ))
 
-        // The control is pulled out of the card's corner by a quarter of its own side, and anchored
+        // The control is pulled above the top of the content box by a quarter of its own side, and anchored
         // by its INNER edge — 16dp of padding plus 24dp — so a larger painted square grows toward
         // the card's end edge rather than off it.
         val closeStyle = BannerCloseButtonStyle.of(banner.cssStyles)
@@ -724,7 +724,7 @@ class BannerDisplayManager(
         // A pointer outside the card's own bounds is never dispatched to it, so the ring is
         // shifted back inside them rather than clipped, which keeps the full target wherever the
         // card is at least that big. Only what still does not fit is cut.
-        val closeHitRect = Rect()
+        val closeHitRect = barLayout.closeRing
         barLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             closeButton.getHitRect(closeHitRect)
             closeHitRect.inset(-closeRing, -closeRing)
@@ -738,6 +738,7 @@ class BannerDisplayManager(
                 if (closeHitRect.intersect(0, 0, barLayout.width, barLayout.height)) {
                     TouchDelegate(closeHitRect, closeButton)
                 } else {
+                    closeHitRect.setEmpty()
                     null
                 }
         }
@@ -1250,4 +1251,17 @@ class BannerDisplayManager(
         return if (resourceId > 0) ctx.resources.getDimensionPixelSize(resourceId) else 0
     }
 
+}
+
+/**
+ * The bar's card. A TouchDelegate is consulted only after every child has declined the touch, so
+ * clickable design under the close control's tap ring would win it; taking the press here sends
+ * the whole gesture to the delegate instead.
+ */
+internal class CloseRingCardLayout(ctx: android.content.Context) : FrameLayout(ctx) {
+    val closeRing = Rect()
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
+        (ev.actionMasked == MotionEvent.ACTION_DOWN && closeRing.contains(ev.x.toInt(), ev.y.toInt())) ||
+            super.onInterceptTouchEvent(ev)
 }

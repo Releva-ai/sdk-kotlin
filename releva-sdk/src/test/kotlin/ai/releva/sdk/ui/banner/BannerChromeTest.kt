@@ -944,6 +944,27 @@ class BannerChromeTest {
         assertEquals("a tap 46dp below the card's top is inside the 48dp target", null, card.parent)
     }
 
+    /**
+     * A TouchDelegate is asked only after every child declined the touch, and a linked image or
+     * button under the ring is a clickable child: the card must take the press itself.
+     */
+    @Test
+    fun `a tap in the ring over a clickable design closes the bar and does not click the design`() {
+        var designClicks = 0
+        val bar = showBar(emptyMap(), textRows = 4)
+        val card = bar.view as ViewGroup
+        val close = card.getChildAt(1)
+        val design = (bar.content as ViewGroup).getChildAt(0)
+        design.isClickable = true
+        design.setOnClickListener { designClicks++ }
+        assertTrue("the design must reach below the painted square", card.height > close.bottom + 4 * density)
+
+        tap(card, close.left + close.width / 2f, close.bottom + 4 * density)
+
+        assertEquals("a tap in the ring dismisses the bar", null, card.parent)
+        assertEquals("and never reaches the design underneath", 0, designClicks)
+    }
+
     @Test
     fun `a tap well below the bar's ring does not close it`() {
         val bar = showBar(emptyMap())
@@ -1453,8 +1474,12 @@ class BannerChromeTest {
         ((button as ImageButton).drawable as CloseGlyphDrawable).color
 
     /** The bar's card, which the manager adds as an overlay beside the wrapper it built. */
-    private fun showBar(cssStyles: Map<String, Any?>, displayPosition: String? = null): Card {
-        val activity = show(banner("bar", cssStyles, displayPosition))
+    private fun showBar(
+        cssStyles: Map<String, Any?>,
+        displayPosition: String? = null,
+        textRows: Int = 1
+    ): Card {
+        val activity = show(banner("bar", cssStyles, displayPosition, textRows = textRows))
         val outer = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
         assertEquals("expected the content wrapper plus one bar overlay", 2, outer.childCount)
         val bar = outer.getChildAt(1) as ViewGroup
