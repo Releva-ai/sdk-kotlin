@@ -6,6 +6,7 @@ import ai.releva.sdk.services.banner.BannerSessionStore
 import ai.releva.sdk.types.response.BannerResponse
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -1120,8 +1121,9 @@ class BannerChromeTest {
         var contentClicks = 0
         val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right", textRows = 20)
         layoutDialog()
-        val scroller = (card.view as ViewGroup).getChildAt(0)
+        val scroller = flyoutScrollView(card.view as ViewGroup)
         val close = flyoutCloseButton(card)
+        val closeBounds = boundsIn(card.view, close)
         card.content.isClickable = true
         card.content.setOnClickListener { contentClicks++ }
 
@@ -1133,11 +1135,11 @@ class BannerChromeTest {
         assertTrue("the fixture flyout must be laid out", close.width > 0)
         assertTrue(
             "the design must run under the control",
-            scroller.top + card.content.top < close.top + closeRingPx + closeSidePx
+            scroller.top + card.content.top < closeBounds.top + closeRingPx + closeSidePx
         )
         assertTrue(
             "the design must actually cover the control for the tap below to mean anything",
-            scroller.top + card.content.bottom >= close.bottom
+            scroller.top + card.content.bottom >= closeBounds.bottom
         )
 
         tapAt(close)
@@ -1182,11 +1184,12 @@ class BannerChromeTest {
         val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right")
         layoutDialog()
         val close = flyoutCloseButton(card)
+        val closeBounds = boundsIn(card.view, close)
 
         assertEquals(closeTapTargetPx, close.width)
-        assertEquals(card.view.paddingTop + closeMarginPx, close.top + closeRingPx)
+        assertEquals(card.view.paddingTop + closeMarginPx, closeBounds.top + closeRingPx)
         // A right-docked flyout puts the control on its OUTER edge, which is the leading one.
-        assertEquals(closeMarginPx, close.left + closeRingPx)
+        assertEquals(closeMarginPx, closeBounds.left + closeRingPx)
     }
 
     // ---- contentVerticalAlign -----------------------------------------------------------------
@@ -1517,9 +1520,17 @@ class BannerChromeTest {
         return Card(flyout, flyoutScrollView(flyout).getChildAt(0))
     }
 
-    /** The flyout's close control: the card's last child, laid over the scroller. */
-    private fun flyoutCloseButton(card: Card): View =
-        (card.view as ViewGroup).let { it.getChildAt(it.childCount - 1) }
+    /** The flyout's close control, found by type so it is the real control wherever it sits. */
+    private fun flyoutCloseButton(card: Card): ImageButton {
+        fun descendants(view: View): Sequence<View> = sequenceOf(view) +
+            if (view !is ViewGroup) emptySequence()
+            else (0 until view.childCount).asSequence().flatMap { descendants(view.getChildAt(it)) }
+        return descendants(card.view).filterIsInstance<ImageButton>().single()
+    }
+
+    /** [view]'s bounds in [ancestor]'s own coordinates. */
+    private fun boundsIn(ancestor: View, view: View): Rect =
+        Rect(0, 0, view.width, view.height).also { (ancestor as ViewGroup).offsetDescendantRectToMyCoords(view, it) }
 
     /**
      * A banner's scroll view, driven through a real measure and layout pass so that where the
