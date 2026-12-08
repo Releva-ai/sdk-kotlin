@@ -1514,7 +1514,7 @@ class BannerChromeTest {
     ): Card {
         show(banner("flyout", cssStyles, displayPosition, textRows = textRows))
         val flyout = dialogCard()
-        return Card(flyout, (flyout.getChildAt(0) as ScrollView).getChildAt(0))
+        return Card(flyout, flyoutScrollView(flyout).getChildAt(0))
     }
 
     /** The flyout's close control: the card's last child, laid over the scroller. */
@@ -1568,10 +1568,13 @@ class BannerChromeTest {
         )
     }
 
+    private fun flyoutScrollView(flyout: ViewGroup): ScrollView =
+        (0 until flyout.childCount).map { flyout.getChildAt(it) }.first { it is ScrollView } as ScrollView
+
     private fun flyoutScroller(cssStyles: Map<String, Any?>): Scroller {
         show(banner("flyout", cssStyles, displayPosition = "right"))
         return Scroller(
-            dialogCard().getChildAt(0) as ScrollView,
+            flyoutScrollView(dialogCard()),
             (screenWidth * 0.8).toInt(),
             aligned = cssStyles.containsKey("contentVerticalAlign")
         )

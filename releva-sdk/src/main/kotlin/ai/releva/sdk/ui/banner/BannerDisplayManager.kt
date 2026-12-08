@@ -671,9 +671,10 @@ class BannerDisplayManager(
             // The bar is an overlay drawn OVER the app, and a touch no view consumes is handed to
             // whatever is beneath it: device QA found a tap on a bar's body opening the screen
             // under it. Clickable, the card consumes every touch on its own area. Its children
-            // still see the touch first (links in the design), and `View.onTouchEvent` asks the
-            // close control's TouchDelegate before the card's own click handling. The flyout's
-            // card has always been clickable for the same reason.
+            // still see the touch first (links in the design) except inside the close control's
+            // ring, which `CloseRingCardLayout` claims; `View.onTouchEvent` asks the TouchDelegate
+            // before the card's own click handling. The flyout's card has always been clickable
+            // for the same reason.
             isClickable = true
         }
         chrome.applyCardBackground(barLayout, chrome.backgroundColor ?: Color.TRANSPARENT)
@@ -681,7 +682,7 @@ class BannerDisplayManager(
         val contentWrapper = FrameLayout(ctx).apply {
             // Symmetric: no gutter is reserved for the close button, which floats over the end of
             // the content on purpose, as the web SDK's does and as Airship's dismiss button does.
-            // An author who wants copy held clear pads the design's last column instead, in the
+            // An author who wants copy held clear adds end or top padding to the design's first row instead, in the
             // design's own colour.
             setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
             addView(contentView, FrameLayout.LayoutParams(
@@ -696,8 +697,8 @@ class BannerDisplayManager(
             chrome.contentGravity ?: DEFAULT_CHILD_GRAVITY
         ))
 
-        // The control is pulled above the top of the content box by a quarter of its own side, and anchored
-        // by its INNER edge — 16dp of padding plus 24dp — so a larger painted square grows toward
+        // The control is pulled above the top of the content box by a quarter of its own side, and
+        // anchored by its INNER edge — 16dp of padding plus 24dp — so a larger painted square grows toward
         // the card's end edge rather than off it.
         val closeStyle = BannerCloseButtonStyle.of(banner.cssStyles)
         val closeSize = (closeStyle.sideDp * dp).toInt()
@@ -724,7 +725,7 @@ class BannerDisplayManager(
         // A pointer outside the card's own bounds is never dispatched to it, so the ring is
         // shifted back inside them rather than clipped, which keeps the full target wherever the
         // card is at least that big. Only what still does not fit is cut.
-        val closeHitRect = barLayout.closeRing
+        val closeHitRect = barLayout.ringBounds
         barLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             closeButton.getHitRect(closeHitRect)
             closeHitRect.inset(-closeRing, -closeRing)
@@ -1259,9 +1260,9 @@ class BannerDisplayManager(
  * the whole gesture to the delegate instead.
  */
 internal class CloseRingCardLayout(ctx: android.content.Context) : FrameLayout(ctx) {
-    val closeRing = Rect()
+    val ringBounds = Rect()
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
-        (ev.actionMasked == MotionEvent.ACTION_DOWN && closeRing.contains(ev.x.toInt(), ev.y.toInt())) ||
+        (ev.actionMasked == MotionEvent.ACTION_DOWN && ringBounds.contains(ev.x.toInt(), ev.y.toInt())) ||
             super.onInterceptTouchEvent(ev)
 }
