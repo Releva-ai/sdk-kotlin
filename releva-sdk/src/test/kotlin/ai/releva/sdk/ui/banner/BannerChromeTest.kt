@@ -6,6 +6,7 @@ import ai.releva.sdk.services.banner.BannerSessionStore
 import ai.releva.sdk.types.response.BannerResponse
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -81,8 +82,8 @@ class BannerChromeTest {
     private val closeRingPx get() = (closeTapTargetPx - closeSidePx) / 2
     private val closeMarginPx get() = (8 * density).toInt()
 
-    /** The popup's content starts below the control: its margin, its painted side, the margin again. */
-    private val closeBandPx get() = closeMarginPx * 2 + closeSidePx
+    /** The height of the design [shortDesign] builds, in this fixture's pixels. */
+    private val shortContentPx get() = (SHORT_CONTENT_DP * density).toInt()
 
     /** How far short of the box it is placed in the popup card is capped, on each side. */
     private val gutterPx get() = (16 * density).roundToInt()
@@ -367,23 +368,37 @@ class BannerChromeTest {
      */
 
     /**
-     * The two gaps the React Native pass found in its own SDK and this one shared: the control is
-     * drawn OVER the content unless a band is reserved for it, and it rides on a card that a
-     * horizontal offset can carry off the screen. The existing offset test covers a FLYOUT's
-     * horizontal axis only, so neither of these was exercised here.
+     * No gutter is reserved for the bar's close control: the content's end padding is the bar's
+     * own, the copy runs under the ✕, and the control still takes the tap. This used to pin the
+     * opposite — a 42dp end gutter that held the copy clear — which is the white-strip problem the
+     * web SDK has never had.
      */
     @Test
-    fun `a bar reserves the close button's band so a headline cannot run under it`() {
+    fun `a bar's content is padded symmetrically and its close control takes the tap over it`() {
+        var contentClicks = 0
         val bar = showBar(emptyMap())
+        val card = bar.view as ViewGroup
+        val close = card.getChildAt(1)
+        bar.content.isClickable = true
+        bar.content.setOnClickListener { contentClicks++ }
 
-        // The painted button is 32dp pulled out by a quarter of itself, and its margin is floored
-        // at zero so the tap target's ring stays inside the card — which puts it from 8dp to 40dp
-        // in from the card's right edge. Anything less than 40 here draws copy under the glyph.
-        assertEquals("left gutter is unchanged", (16 * density).toInt(), bar.content.paddingLeft)
+        assertEquals((16 * density).toInt(), bar.content.paddingLeft)
+        assertEquals("the end padding is the start padding", bar.content.paddingLeft, bar.content.paddingRight)
+        // The insets that exist for other reasons are untouched.
+        assertEquals((12 * density).toInt(), bar.content.paddingTop)
+        assertEquals((12 * density).toInt(), bar.content.paddingBottom)
+
+        // QA-CLS-12: the content box now reaches past the control's leading edge, which is
+        // impossible while a gutter is reserved.
+        assertTrue("the fixture bar must be laid out", close.width > 0)
         assertTrue(
-            "right gutter ${bar.content.paddingRight} must clear the control's band (40dp)",
-            bar.content.paddingRight >= (40 * density).toInt()
+            "the content must run under the control",
+            bar.content.right - bar.content.paddingRight > close.left
         )
+
+        tap(card, close.left + close.width / 2f, close.top + close.height / 2f)
+        assertEquals("one tap on the control dismisses the bar", null, card.parent)
+        assertEquals("and never reaches the content underneath", 0, contentClicks)
     }
 
     @Test
@@ -439,10 +454,7 @@ class BannerChromeTest {
         assertEquals("a bottom-anchored card moves up", -60f, card.view.translationY, 0.01f)
         assertEquals("a centred axis moves right", 30f, card.view.translationX, 0.01f)
         assertEquals((16 * density).toInt(), card.content.paddingLeft)
-        // 42, not 16: the right gutter reserves the close button's band — see
-        // `a bar reserves the close button's band`. What this row is about is that an OFFSET does
-        // not change the paddings, which still holds.
-        assertEquals((42 * density).toInt(), card.content.paddingRight)
+        assertEquals((16 * density).toInt(), card.content.paddingRight)
         assertEquals((12 * density).toInt(), card.content.paddingTop)
         assertEquals((12 * density).toInt(), card.content.paddingBottom)
     }
@@ -467,11 +479,11 @@ class BannerChromeTest {
 
         // 600dp is wider than this 320dp fixture, so the cap decides: 16dp short on each side.
         assertEquals(screenWidth - gutterPx * 2, card.view.width)
-        // As tall as what it holds — the close control's band plus one line of copy — which is
-        // nowhere near the window.
+        // As tall as what it holds — one line of copy, with nothing reserved above it for the
+        // close control — which is nowhere near the window.
         val scroller = popupScrollView(card)
         assertEquals(scroller.height, card.view.height)
-        assertEquals(closeBandPx + scroller.getChildAt(0).height, card.view.height)
+        assertEquals(scroller.getChildAt(0).height, card.view.height)
         assertTrue("content-sized, not the window", card.view.height < screenHeight / 2)
         // Centred in the box.
         assertEquals((screenWidth - card.view.width) / 2f, card.view.x, 1f)
@@ -547,7 +559,7 @@ class BannerChromeTest {
         val backdrop = dialogRoot()
         assertEquals(Color.argb(128, 0, 0, 0), (backdrop.background as ColorDrawable).color)
 
-        // The card's own area, below the close control's band: stays up.
+        // The card's own area, clear of the close control: stays up.
         tap(backdrop, card.view.x + card.view.width / 2f, card.view.y + card.view.height - 4f)
         assertEquals("a tap on the card must not close it", true, ShadowDialog.getLatestDialog().isShowing)
 
@@ -687,13 +699,14 @@ class BannerChromeTest {
     }
 
     /**
-     * The card is inside the bars, so its content needs no inset of its own: the only padding on
-     * the scroller is the band the close control sits in. And the control still lands on the
-     * card's own corner, clamped into the safe area.
+     * The card is inside the bars, so its content needs no inset of its own — and none is reserved
+     * for the close control either, which floats over the card's top-right corner. This used to
+     * pin a 48dp top band on the scroller. And the control still lands on the card's own corner,
+     * clamped into the safe area.
      */
     @Config(sdk = [30])
     @Test
-    fun `a popup's content clears only the close control, and the control sits on the card's corner`() {
+    fun `a popup's content needs no inset at all, and the control sits on the card's corner`() {
         for (cssStyles in listOf<Map<String, Any?>>(
             emptyMap(),
             mapOf("cardWidth" to "50%"),
@@ -705,7 +718,7 @@ class BannerChromeTest {
             dispatchInsets(dialogRoot(), top = 100, left = 20, right = 30, bottom = 40)
             layoutDialog()
 
-            assertEquals("$cssStyles", closeBandPx, scrollView.paddingTop)
+            assertEquals("$cssStyles", 0, scrollView.paddingTop)
             assertEquals("$cssStyles", 0, scrollView.paddingLeft)
             assertEquals("$cssStyles", 0, scrollView.paddingRight)
             assertEquals("$cssStyles", 0, scrollView.paddingBottom)
@@ -869,7 +882,7 @@ class BannerChromeTest {
             mapOf("closeButtonColor" to "#0a0", "closeButtonBackgroundColor" to "#fff"),
             displayPosition = "right"
         )
-        val flyoutClose = ((flyout.view as ViewGroup).getChildAt(0) as ViewGroup).getChildAt(0)
+        val flyoutClose = flyoutCloseButton(flyout)
         assertEquals(Color.WHITE, closeFill(flyoutClose))
         assertEquals(Color.parseColor("#00aa00"), closeGlyphColor(flyoutClose))
     }
@@ -935,6 +948,27 @@ class BannerChromeTest {
         assertEquals("a tap 46dp below the card's top is inside the 48dp target", null, card.parent)
     }
 
+    /**
+     * A TouchDelegate is asked only after every child declined the touch, and a linked image or
+     * button under the ring is a clickable child: the card must take the press itself.
+     */
+    @Test
+    fun `a tap in the ring over a clickable design closes the bar and does not click the design`() {
+        var designClicks = 0
+        val bar = showBar(emptyMap(), textRows = 4)
+        val card = bar.view as ViewGroup
+        val close = card.getChildAt(1)
+        val design = (bar.content as ViewGroup).getChildAt(0)
+        design.isClickable = true
+        design.setOnClickListener { designClicks++ }
+        assertTrue("the design must reach below the painted square", card.height > close.bottom + 4 * density)
+
+        tap(card, close.left + close.width / 2f, close.bottom + 4 * density)
+
+        assertEquals("a tap in the ring dismisses the bar", null, card.parent)
+        assertEquals("and never reaches the design underneath", 0, designClicks)
+    }
+
     @Test
     fun `a tap well below the bar's ring does not close it`() {
         val bar = showBar(emptyMap())
@@ -994,26 +1028,47 @@ class BannerChromeTest {
      * touch by Z first, so a close control below the card's elevation is covered by the clickable
      * card and never receives the tap (device QA 2026-10-08, CLS-01…08 on the first card build).
      * Dispatched through the dialog's root, as a finger's would be — not via performClick.
+     *
+     * With no band reserved for it the copy runs under the control, so this is also what keeps a
+     * tap on the ✕ off the design (QA-CLS-11).
      */
     @Test
     fun `a tap on the popup's close control through the dialog root closes the popup`() {
-        showPopup(cssStyles = emptyMap())
-        val root = dialogRoot()
+        var contentClicks = 0
+        val popup = showPopup(cssStyles = emptyMap(), textRows = 20)
+        layoutDialog()
         val close = popupCloseButton()
         val card = close.parent as ViewGroup
+        popup.content.isClickable = true
+        popup.content.setOnClickListener { contentClicks++ }
         assertTrue(
             "the close control must sit above the card's elevation",
             close.z > (0 until card.childCount).map { card.getChildAt(it) }
                 .filter { it !== close }.maxOf { it.z }
         )
+        // The copy's top edge is above the control's painted bottom edge, which is impossible
+        // while a band is reserved. Both in the backdrop's coordinates.
+        assertTrue(
+            "the copy must run under the control",
+            popup.view.y + popupScrollView(popup).top + popup.content.top <
+                close.y + closeRingPx + closeSidePx
+        )
+
+        tapAt(close)
+        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
+        assertEquals("and never reaches the copy underneath", 0, contentClicks)
+    }
+
+    /** Taps the centre of [view] through the latest dialog's root, as a finger's touch arrives. */
+    private fun tapAt(view: View) {
+        val root = dialogRoot()
         val rootAt = IntArray(2).also { root.getLocationInWindow(it) }
-        val closeAt = IntArray(2).also { close.getLocationInWindow(it) }
+        val viewAt = IntArray(2).also { view.getLocationInWindow(it) }
         tap(
             root,
-            (closeAt[0] - rootAt[0]) + close.width / 2f,
-            (closeAt[1] - rootAt[1]) + close.height / 2f
+            (viewAt[0] - rootAt[0]) + view.width / 2f,
+            (viewAt[1] - rootAt[1]) + view.height / 2f
         )
-        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
     }
 
     private fun tap(target: View, x: Float, y: Float) {
@@ -1037,7 +1092,7 @@ class BannerChromeTest {
             ),
             displayPosition = "right"
         )
-        val close = ((flyout.view as ViewGroup).getChildAt(0) as ViewGroup).getChildAt(0)
+        val close = flyoutCloseButton(flyout)
         assertEquals((3 * density).roundToInt(), closeStrokeWidth(close))
         assertEquals(Color.parseColor("#00aa00"), closeStrokeColor(close))
     }
@@ -1057,37 +1112,62 @@ class BannerChromeTest {
     }
 
     /**
-     * `topMargin = closeMargin` keeps the painted square's top and side insets equal at every
-     * size, at the cost of the row (and the card below it) growing by `8dp - ring` once the ring
-     * shrinks below 8dp — 0 at the default size, 5dp at closeFontSize 24.
+     * The flyout's control is laid OVER its scrolled design rather than in a row above it, so the
+     * design starts at the top of the card's content box. This used to pin that row's height — the
+     * flyout's version of the popup's close band — as the thing holding the design down.
+     *
+     * The status-bar clearance is an inset for a different reason and stays: it is the card's own
+     * top padding, and the content box starts below it.
      */
     @Test
-    fun `a flyout's close row grows with the top margin at a larger closeFontSize`() {
-        showFlyout(cssStyles = mapOf("closeFontSize" to "24"), displayPosition = "right")
+    fun `a flyout's design starts at the card's top edge with the control laid over it`() {
+        var contentClicks = 0
+        val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right", textRows = 20)
         layoutDialog()
+        val scroller = flyoutScrollView(card.view as ViewGroup)
+        val close = flyoutCloseButton(card)
+        val closeBounds = boundsIn(card.view, close)
+        card.content.isClickable = true
+        card.content.setOnClickListener { contentClicks++ }
 
-        val side = (42 * density).toInt()
-        val tapTarget = (48 * density).toInt()
-        val ring = (tapTarget - side) / 2
-        val margin = ((8 * density).toInt() - ring).coerceAtLeast(0)
-        assertEquals(margin + tapTarget, dialogCard().getChildAt(0).height)
+        assertEquals("the status-bar clearance stays", statusBarHeight, card.view.paddingTop)
+        assertEquals("the design starts at the content box's top", card.view.paddingTop, scroller.top)
+
+        // QA-CLS-10: the copy's top edge is above the control's painted bottom edge, which is
+        // impossible while a row is reserved. Both read in the card's own coordinates.
+        assertTrue("the fixture flyout must be laid out", close.width > 0)
+        assertTrue(
+            "the design must run under the control",
+            scroller.top + card.content.top < closeBounds.top + closeRingPx + closeSidePx
+        )
+        assertTrue(
+            "the design must actually cover the control for the tap below to mean anything",
+            scroller.top + card.content.bottom >= closeBounds.bottom
+        )
+
+        tapAt(close)
+        assertEquals("one tap on the control dismisses the flyout", false, ShadowDialog.getLatestDialog().isShowing)
+        assertEquals("and never reaches the design underneath", 0, contentClicks)
     }
 
     /** The painted square's top and side insets must agree, not just at the default size. */
     @Test
     fun `a flyout's close button sits the same distance from the top and side edges at closeFontSize 24`() {
-        showFlyout(cssStyles = mapOf("closeFontSize" to "24"), displayPosition = "right")
+        val card = showFlyout(cssStyles = mapOf("closeFontSize" to "24"), displayPosition = "right")
         layoutDialog()
 
-        val closeRow = dialogCard().getChildAt(0) as ViewGroup
-        val lp = closeRow.getChildAt(0).layoutParams as FrameLayout.LayoutParams
+        val lp = flyoutCloseButton(card).layoutParams as FrameLayout.LayoutParams
         val sideMargin = if (lp.rightMargin != 0) lp.rightMargin else lp.leftMargin
         assertEquals(lp.topMargin, sideMargin)
     }
 
-    /** The bar's view is the painted square, so a compact bar's height is not floored by a 48dp view. */
+    /**
+     * The bar's view is the painted square, so a compact bar's height is not floored by a 48dp
+     * view — and at `closeFontSize` 24 that square is wider than the 40dp its inner edge is
+     * anchored at, so the margin floors at zero and the tap ring stays inside the card.
+     */
     @Test
-    fun `a bar's close view is the painted square and its inner edge stays inside the gutter`() {
+    fun `a bar's close view is the painted square and its margin floors at zero`() {
         val bar = showBar(mapOf("closeFontSize" to "24"))
         val close = (bar.view as ViewGroup).getChildAt(1)
         val side = (42 * density).toInt()
@@ -1098,16 +1178,110 @@ class BannerChromeTest {
     }
 
     /**
-     * The row above the flyout's scrolled design is sized by the control's margins and the view
-     * inside it, and that view is now a 48dp tap target rather than the 32dp square it paints. The
-     * margins absorb the difference, so the row — and everything below it — stays where it was.
+     * The control's view is a 48dp tap target rather than the 32dp square it paints, and its
+     * margins absorb the difference, so the painted square a person sees sits 8dp inside the
+     * card's top and side edges at the default size.
      */
     @Test
-    fun `a flyout's close row stays as tall as the painted control and its margins`() {
-        showFlyout(cssStyles = emptyMap(), displayPosition = "right")
+    fun `a flyout's painted close square sits 8dp inside the card's corner`() {
+        val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right")
         layoutDialog()
+        val close = flyoutCloseButton(card)
+        val closeBounds = boundsIn(card.view, close)
 
-        assertEquals(closeMarginPx * 2 + closeSidePx, dialogCard().getChildAt(0).height)
+        assertEquals(closeTapTargetPx, close.width)
+        assertEquals(card.view.paddingTop + closeMarginPx, closeBounds.top + closeRingPx)
+        // A right-docked flyout puts the control on its OUTER edge, which is the leading one.
+        assertEquals(closeMarginPx, closeBounds.left + closeRingPx)
+    }
+
+    // ---- a card shorter than the close control ------------------------------------------------
+
+    /**
+     * Android device QA on 2026-12-08/09 found two ways losing the band broke a SHORT card on the
+     * other SDKs — the band was what used to keep every card taller than the control:
+     *
+     * - sdk-react-native (fixed in its #62): the CLS designs' copy is only ~39dp tall, a
+     *   content-sized card shrank to that, and the card's clip cut the control's tap target to
+     *   48×39, below Android's floor.
+     * - sdk-flutter (fixed in its #31): the card took a minimum height from the STYLED tap
+     *   target, so a larger `closeFontSize` made a short card taller and, the popup being
+     *   centred, moved its content by about 2.8dp. `QA-CLS-05` asserts the content's position is
+     *   independent of the control's styling.
+     *
+     * This SDK passed both rows on the device, by construction rather than by a floor: the
+     * popup's control is a SIBLING of the card on the backdrop, so no card clip reaches it, and
+     * nothing in either card's measurement reads the control's size. The three tests below are
+     * what hold that.
+     */
+    @Test
+    fun `a popup card shorter than the close control keeps the whole tap target`() {
+        val card = showPopup(cssStyles = emptyMap(), design = shortDesign())
+        layoutDialog()
+        val close = popupCloseButton()
+
+        assertEquals("the card is sized by its content", shortContentPx, card.view.height)
+        val target = unclippedBoundsIn(dialogRoot(), close)
+        assertEquals(closeTapTargetPx, target.width())
+        assertEquals(closeTapTargetPx, target.height())
+        assertTrue(
+            "the target must hang below the card for the tap below to mean anything",
+            target.bottom > card.view.y + card.view.height
+        )
+
+        // The backdrop dismisses on a tap too, so swallow its touches: only the control can close it now.
+        dialogRoot().setOnTouchListener { _, _ -> true }
+        tap(dialogRoot(), target.exactCenterX(), target.bottom - 1f)
+        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    /**
+     * The flyout's twin. Its card is docked top to bottom unless the author sizes it, so the same
+     * design cannot shrink it — which is what keeps the control, a CHILD of this card and clipped
+     * by it, in possession of its whole target.
+     */
+    @Test
+    fun `a flyout with a short design keeps its docked height and the whole tap target`() {
+        val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right", design = shortDesign())
+        layoutDialog()
+        val close = flyoutCloseButton(card)
+
+        assertEquals("the design must be the short one", shortContentPx, card.content.height)
+        assertEquals("the card is docked top to bottom, not sized by it", screenHeight, card.view.height)
+        val target = unclippedBoundsIn(dialogRoot(), close)
+        assertEquals(closeTapTargetPx, target.width())
+        assertEquals(closeTapTargetPx, target.height())
+
+        tapAt(close)
+        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    /**
+     * sdk-flutter's half: the short card's size and the position of the content inside it must not
+     * move with the control's styling. The four values span `closeFontSize`'s clamped range, over
+     * which the painted square grows from 32dp to 44dp — the tap target is 48dp throughout, so
+     * what this pins is that neither the square nor the target reaches the card's measurement.
+     */
+    @Test
+    fun `the close control's size moves neither a short popup's card nor its content`() {
+        val geometry = listOf<Map<String, Any?>>(
+            emptyMap(),
+            mapOf("closeFontSize" to "8"),
+            mapOf("closeFontSize" to "24"),
+            mapOf("closeFontSize" to "26")
+        ).associateWith { cssStyles ->
+            val card = showPopup(cssStyles = cssStyles, design = shortDesign())
+            layoutDialog()
+            val scroller = popupScrollView(card)
+            listOf(
+                card.view.width,
+                card.view.height,
+                card.view.x + scroller.left + card.content.left,
+                card.view.y + scroller.top + card.content.top
+            )
+        }
+
+        assertEquals("$geometry", 1, geometry.values.distinct().size)
     }
 
     // ---- contentVerticalAlign -----------------------------------------------------------------
@@ -1395,8 +1569,12 @@ class BannerChromeTest {
         ((button as ImageButton).drawable as CloseGlyphDrawable).color
 
     /** The bar's card, which the manager adds as an overlay beside the wrapper it built. */
-    private fun showBar(cssStyles: Map<String, Any?>, displayPosition: String? = null): Card {
-        val activity = show(banner("bar", cssStyles, displayPosition))
+    private fun showBar(
+        cssStyles: Map<String, Any?>,
+        displayPosition: String? = null,
+        textRows: Int = 1
+    ): Card {
+        val activity = show(banner("bar", cssStyles, displayPosition, textRows = textRows))
         val outer = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
         assertEquals("expected the content wrapper plus one bar overlay", 2, outer.childCount)
         val bar = outer.getChildAt(1) as ViewGroup
@@ -1411,23 +1589,76 @@ class BannerChromeTest {
         cssStyles: Map<String, Any?>,
         bodyValues: Map<String, Any?> = emptyMap(),
         displayPosition: String? = null,
-        textRows: Int = 1
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
     ): Card {
-        show(banner("popup", cssStyles, displayPosition, bodyValues = bodyValues, textRows = textRows))
+        show(banner("popup", cssStyles, displayPosition, bodyValues, textRows, design))
         val popup = dialogCard()
         return Card(popup, (popup.getChildAt(0) as ScrollView).getChildAt(0))
     }
 
     private fun popupScrollView(card: Card): ScrollView = (card.view as ViewGroup).getChildAt(0) as ScrollView
 
-    /** The flyout's card: the dialog's overlay holds it, and its second child is the scroller. */
     /** The `flyoutContainer` whose top padding is the flyout's status-bar clearance. */
     private fun flyoutContent(card: Card): View = card.view
 
-    private fun showFlyout(cssStyles: Map<String, Any?>, displayPosition: String?): Card {
-        show(banner("flyout", cssStyles, displayPosition))
+    /** The flyout's card: the dialog's overlay holds it, and its first child is the scroller. */
+    private fun showFlyout(
+        cssStyles: Map<String, Any?>,
+        displayPosition: String?,
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
+    ): Card {
+        show(banner("flyout", cssStyles, displayPosition, textRows = textRows, design = design))
         val flyout = dialogCard()
-        return Card(flyout, (flyout.getChildAt(1) as ScrollView).getChildAt(0))
+        return Card(flyout, flyoutScrollView(flyout).getChildAt(0))
+    }
+
+    /** The flyout's close control, found by type so it is the real control wherever it sits. */
+    private fun flyoutCloseButton(card: Card): ImageButton {
+        fun descendants(view: View): Sequence<View> = sequenceOf(view) +
+            if (view !is ViewGroup) emptySequence()
+            else (0 until view.childCount).asSequence().flatMap { descendants(view.getChildAt(it)) }
+        return descendants(card.view).filterIsInstance<ImageButton>().single()
+    }
+
+    /** [view]'s bounds in [ancestor]'s own coordinates. */
+    private fun boundsIn(ancestor: View, view: View): Rect =
+        Rect(0, 0, view.width, view.height).also { (ancestor as ViewGroup).offsetDescendantRectToMyCoords(view, it) }
+
+    /**
+     * What is left of [view]'s bounds in [ancestor]'s coordinates once every clip between the two
+     * has cut it — the visible tap target, rather than the one the
+     * `LayoutParams` ask for. A `ViewGroup` clips its children to its own bounds, or to its
+     * padding box where `clipToPadding` is set, and the popup's card also clips them to the
+     * rounded outline its background emits.
+     *
+     * The walk stops at [ancestor] because a dialog's decor view above it is never measured in
+     * this harness — [layoutDialog] lays out the dialog's own root and no more — so its zero
+     * bounds would read as a clip that cuts everything away.
+     */
+    private fun unclippedBoundsIn(ancestor: View, view: View): Rect {
+        val bounds = Rect(0, 0, view.width, view.height)
+        var child = view
+        while (child !== ancestor) {
+            val parent = child.parent as? ViewGroup ?: break
+            bounds.offset(
+                child.left + child.translationX.toInt(),
+                child.top + child.translationY.toInt()
+            )
+            val fits = when {
+                !parent.clipChildren && !parent.clipToOutline -> true
+                parent.clipToPadding -> bounds.intersect(
+                    parent.paddingLeft, parent.paddingTop,
+                    parent.width - parent.paddingRight, parent.height - parent.paddingBottom
+                )
+                else -> bounds.intersect(0, 0, parent.width, parent.height)
+            }
+            // `Rect.intersect` leaves the rect untouched when there is no overlap at all.
+            if (!fits) return Rect()
+            child = parent
+        }
+        return bounds
     }
 
     /**
@@ -1443,8 +1674,7 @@ class BannerChromeTest {
 
         /**
          * The design's top in the scroller's own content space, wrapper offset included, measured
-         * from the top of its viewport — below the popup's close band, which is the scroller's
-         * own top padding.
+         * from the top of its viewport.
          */
         val designTop: Int
             get() = design.top + (if (aligned) view.getChildAt(0).top else 0) - view.paddingTop
@@ -1478,10 +1708,13 @@ class BannerChromeTest {
         )
     }
 
+    private fun flyoutScrollView(flyout: ViewGroup): ScrollView =
+        (0 until flyout.childCount).map { flyout.getChildAt(it) }.first { it is ScrollView } as ScrollView
+
     private fun flyoutScroller(cssStyles: Map<String, Any?>): Scroller {
         show(banner("flyout", cssStyles, displayPosition = "right"))
         return Scroller(
-            dialogCard().getChildAt(1) as ScrollView,
+            flyoutScrollView(dialogCard()),
             (screenWidth * 0.8).toInt(),
             aligned = cssStyles.containsKey("contentVerticalAlign")
         )
@@ -1553,17 +1786,22 @@ class BannerChromeTest {
         cssStyles: Map<String, Any?>,
         displayPosition: String?,
         bodyValues: Map<String, Any?> = emptyMap(),
-        textRows: Int = 1
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
     ) = BannerResponse(
         token = "chrome-$displayType-${tokenCounter++}",
         displayType = displayType,
         cssSelector = TARGET_SELECTOR,
         displayPosition = displayPosition,
         cssStyles = cssStyles,
-        design = designWithText(bodyValues, textRows)
+        design = design ?: designWithText(bodyValues, textRows)
     )
 
-    private fun designWithText(bodyValues: Map<String, Any?>, rows: Int = 1): Map<String, Any?> = mapOf(
+    private fun designWithText(
+        bodyValues: Map<String, Any?>,
+        rows: Int = 1,
+        contentValues: Map<String, Any?> = mapOf("text" to "<p>Chrome</p>")
+    ): Map<String, Any?> = mapOf(
         "body" to mapOf(
             "rows" to List(rows) {
                 mapOf(
@@ -1572,7 +1810,7 @@ class BannerChromeTest {
                             "contents" to listOf(
                                 mapOf(
                                     "type" to "text",
-                                    "values" to mapOf("text" to "<p>Chrome</p>")
+                                    "values" to contentValues
                                 )
                             )
                         )
@@ -1584,8 +1822,26 @@ class BannerChromeTest {
         )
     )
 
+    /**
+     * A design exactly [SHORT_CONTENT_DP] tall whatever this harness's font metrics are, which a
+     * row of copy is not: `DesignRenderer.buildText` returns a bare `View` for blank copy, and a
+     * bare `View` measures to nothing under the UNSPECIFIED height spec a `ScrollView` hands its
+     * child, so the whole of the design's height is the `containerPadding` above it.
+     */
+    private fun shortDesign(): Map<String, Any?> = designWithText(
+        bodyValues = emptyMap(),
+        contentValues = mapOf("text" to "", "containerPadding" to "${SHORT_CONTENT_DP}px 0px 0px 0px")
+    )
+
     private companion object {
         const val TARGET_SELECTOR = "#home-content"
+
+        /**
+         * What the CLS designs' copy measured on the device, and the height of [shortDesign]'s
+         * design: under the control's 48dp tap target, which is the condition both of the device
+         * failures this suite guards against needed.
+         */
+        const val SHORT_CONTENT_DP = 39
 
         /** All nine keys, each carrying the value documented as its default. */
         val DOCUMENTED_DEFAULTS = mapOf<String, Any?>(

@@ -443,22 +443,18 @@ class BannerDisplayManager(
             fallbackRadiusPx = chrome.popupCornerRadiusPx(bodyValues["borderRadius"])
         )
 
-        // The close button sits over the card's top-right corner (below), so the content starts
-        // below it rather than under it: on a content-sized card the design's first line would
-        // otherwise run beneath the ✕. sdk-react-native reserves 48pt and sdk-swift 56pt for the
-        // same reason; this is the control's margin, its painted side and the margin again (48dp
-        // at the default size). `clipToPadding` off so the band scrolls with the content, as a
-        // padding on React Native's content container does, rather than clipping it.
+        // No space is reserved above the content for the close button: it floats over the card's
+        // top-right corner on purpose, as the web SDK's does and as Airship's dismiss button does,
+        // so a full-bleed creative reaches the card's top edge instead of sitting under a strip
+        // painted in the card's colour. An author who wants copy held clear pads the design's
+        // first row, in the design's own colour.
         val closeStyle = BannerCloseButtonStyle.of(banner.cssStyles)
         val closeSize = (closeStyle.sideDp * dp).toInt()
         val closeMargin = (8 * dp).toInt()
-        val closeBand = closeMargin + closeSize + closeMargin
 
         // Scrollable content
         val scrollView = ScrollView(ctx).apply {
             isFillViewport = true
-            clipToPadding = false
-            setPadding(0, closeBand, 0, 0)
             addView(alignedContent(ctx, contentView, chrome.contentGravity), ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -642,18 +638,11 @@ class BannerDisplayManager(
         val barWidth = cardWidth ?: screenWidth
         val verticalPadding = (12 * dp).toInt()
         val horizontalPadding = (16 * dp).toInt()
-        // The close button is an absolute sibling drawn OVER the content: 32dp wide by default,
-        // covering the band from 8dp to 40dp in from the right. Content padded to 16 runs under
-        // it and the tail of a headline is drawn beneath the glyph. Reserve the band instead: 42
-        // is 40 plus 2 of clearance. This widens the right gutter on EVERY bar, authored chrome or
-        // not — the collision predates the chrome keys, and keeping the default path
-        // byte-identical would be preserving a bug rather than compatibility.
-        val closeGutter = (42 * dp).toInt()
         // Floored before it reaches `DesignRenderer.render`'s `maxWidthPx`: on master the bar was
         // always the screen's width so this could not go negative, and a small authored `cardWidth`
         // now can — where Android reads -1/-2 as MATCH_PARENT/WRAP_CONTENT rather than as "no width
         // at all".
-        val availableWidth = (barWidth - horizontalPadding - closeGutter).coerceAtLeast(0)
+        val availableWidth = (barWidth - 2 * horizontalPadding).coerceAtLeast(0)
 
         val contentView = DesignRenderer.render(ctx, banner.design!!, maxWidthPx = availableWidth) { url ->
             trackClick(banner)
@@ -677,23 +666,25 @@ class BannerDisplayManager(
         val statusBarPad = if (verticalGravity == Gravity.TOP) getStatusBarHeight(ctx) else 0
 
         // The card: transparent and edge to edge until the author says otherwise.
-        val barLayout = FrameLayout(ctx).apply {
+        val barLayout = CloseRingCardLayout(ctx).apply {
             elevation = 10 * dp
             // The bar is an overlay drawn OVER the app, and a touch no view consumes is handed to
             // whatever is beneath it: device QA found a tap on a bar's body opening the screen
             // under it. Clickable, the card consumes every touch on its own area. Its children
-            // still see the touch first (links in the design), and `View.onTouchEvent` asks the
-            // close control's TouchDelegate before the card's own click handling. The flyout's
-            // card has always been clickable for the same reason.
+            // still see the touch first (links in the design) except inside the close control's
+            // ring, which `CloseRingCardLayout` claims; `View.onTouchEvent` asks the TouchDelegate
+            // before the card's own click handling. The flyout's card has always been clickable
+            // for the same reason.
             isClickable = true
         }
         chrome.applyCardBackground(barLayout, chrome.backgroundColor ?: Color.TRANSPARENT)
 
         val contentWrapper = FrameLayout(ctx).apply {
-            // Relative, not absolute: the control it reserves for is at `Gravity.END`, so under
-            // an RTL layout direction the band belongs on the left and `setPadding` would put it
-            // on the right — copy under the glyph again, mirrored.
-            setPaddingRelative(horizontalPadding, verticalPadding, closeGutter, verticalPadding)
+            // Symmetric: no gutter is reserved for the close button, which floats over the end of
+            // the content on purpose, as the web SDK's does and as Airship's dismiss button does.
+            // An author who wants copy held clear adds end or top padding to the design's first row instead, in the
+            // design's own colour.
+            setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
             addView(contentView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -706,21 +697,22 @@ class BannerDisplayManager(
             chrome.contentGravity ?: DEFAULT_CHILD_GRAVITY
         ))
 
-        // The control is pulled out of the content's corner by a quarter of its own side, and its
-        // right edge is anchored by its INNER edge: a larger painted square grows toward the card's
-        // edge, so the band the 1.5.3 gutter reserves is only crossed once the square outgrows it.
+        // The control is pulled above the top of the content box by a quarter of its own side, and
+        // anchored by its INNER edge — 16dp of padding plus 24dp — so a larger painted square grows toward
+        // the card's end edge rather than off it.
         val closeStyle = BannerCloseButtonStyle.of(banner.cssStyles)
         val closeSize = (closeStyle.sideDp * dp).toInt()
         val closeRing = closeRingPx(closeStyle, dp)
         val closeOverlap = closeSize / 4
-        // The band's outer edge: the 16dp padding plus the 24dp the control reaches into the gutter.
-        val closeBand = horizontalPadding + (24 * dp).toInt()
+        val closeInnerEdge = horizontalPadding + (24 * dp).toInt()
         // The view is the painted square and nothing more: a 48dp view would give this WRAP_CONTENT
         // card a 48dp floor and move the copy of a compact bar. The tap target is a TouchDelegate.
         val closeButton = buildCloseButton(ctx, closeStyle, tapRing = false) {
             (barLayout.parent as? ViewGroup)?.removeView(barLayout)
             closeBanner(banner)
         }
+        // Added after the content wrapper, so it draws over the copy running underneath it and
+        // `ViewGroup.dispatchTouchEvent` — reverse child order — offers it the tap first.
         barLayout.addView(closeButton, FrameLayout.LayoutParams(
             closeSize, closeSize,
             Gravity.TOP or Gravity.END
@@ -728,12 +720,12 @@ class BannerDisplayManager(
             // No statusBarPad: the CARD now clears the status bar, so the control is positioned
             // from the card's own top edge like every other child of it.
             topMargin = (verticalPadding - closeOverlap).coerceAtLeast(0)
-            marginEnd = (closeBand - closeSize).coerceAtLeast(0)
+            marginEnd = (closeInnerEdge - closeSize).coerceAtLeast(0)
         })
         // A pointer outside the card's own bounds is never dispatched to it, so the ring is
         // shifted back inside them rather than clipped, which keeps the full target wherever the
         // card is at least that big. Only what still does not fit is cut.
-        val closeHitRect = Rect()
+        val closeHitRect = barLayout.ringBounds
         barLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             closeButton.getHitRect(closeHitRect)
             closeHitRect.inset(-closeRing, -closeRing)
@@ -747,6 +739,7 @@ class BannerDisplayManager(
                 if (closeHitRect.intersect(0, 0, barLayout.width, barLayout.height)) {
                     TouchDelegate(closeHitRect, closeButton)
                 } else {
+                    closeHitRect.setEmpty()
                     null
                 }
         }
@@ -844,8 +837,12 @@ class BannerDisplayManager(
         // `screenHeight - top - bottom` exactly as the popup is. Starts as the padding this path
         // has always had, and is only ever REMOVED once the insets arrive — a flyout that never
         // receives them keeps the clearance rather than losing it.
-        val flyoutContainer = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
+        //
+        // A stack rather than a column: the close button is laid over the scrolled design instead
+        // of occupying a row above it, so the content starts at the top of the card's content box
+        // — the status-bar clearance above is the only thing holding it down. On purpose, for the
+        // reason the popup gives: no space is reserved for the control on web or on Airship.
+        val flyoutContainer = FrameLayout(ctx).apply {
             elevation = 10 * dp
             isClickable = true
             setPadding(0, getStatusBarHeight(ctx), 0, 0)
@@ -867,21 +864,9 @@ class BannerDisplayManager(
         // tap target adds around it on each axis, so the ✕ stays in the same corner at every
         // closeFontSize instead of riding up as the ring shrinks.
         val closeMargin = ((8 * dp).toInt() - closeRingPx(closeStyle, dp)).coerceAtLeast(0)
-        val closeRow = FrameLayout(ctx).apply {
-            addView(closeButton, FrameLayout.LayoutParams(
-                (closeStyle.tapTargetDp * dp).toInt(), (closeStyle.tapTargetDp * dp).toInt(),
-                closeGravity
-            ).apply {
-                topMargin = closeMargin
-                if (closeOnTrailingEdge) rightMargin = closeMargin else leftMargin = closeMargin
-            })
-        }
-        flyoutContainer.addView(closeRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
 
-        // Scrollable content below close button
+        // Scrollable content, added first so the control above it draws over the design and
+        // `ViewGroup.dispatchTouchEvent` — reverse child order — offers it the tap first.
         val contentGravity = chrome.contentGravity
         val scrollView = ScrollView(ctx).apply {
             // Off at the default, as on master. It is what stretches the wrapper below to the
@@ -892,9 +877,17 @@ class BannerDisplayManager(
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
-        flyoutContainer.addView(scrollView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        flyoutContainer.addView(scrollView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         ))
+        flyoutContainer.addView(closeButton, FrameLayout.LayoutParams(
+            (closeStyle.tapTargetDp * dp).toInt(), (closeStyle.tapTargetDp * dp).toInt(),
+            closeGravity
+        ).apply {
+            topMargin = closeMargin
+            if (closeOnTrailingEdge) rightMargin = closeMargin else leftMargin = closeMargin
+        })
 
         // If body has a background image, wrap the flyout content in a FrameLayout with the image behind
         val flyoutView: View = if (hasBgImage) {
@@ -1259,4 +1252,17 @@ class BannerDisplayManager(
         return if (resourceId > 0) ctx.resources.getDimensionPixelSize(resourceId) else 0
     }
 
+}
+
+/**
+ * The bar's card. A TouchDelegate is consulted only after every child has declined the touch, so
+ * clickable design under the close control's tap ring would win it; taking the press here sends
+ * the whole gesture to the delegate instead.
+ */
+internal class CloseRingCardLayout(ctx: android.content.Context) : FrameLayout(ctx) {
+    val ringBounds = Rect()
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean =
+        (ev.actionMasked == MotionEvent.ACTION_DOWN && ringBounds.contains(ev.x.toInt(), ev.y.toInt())) ||
+            super.onInterceptTouchEvent(ev)
 }
