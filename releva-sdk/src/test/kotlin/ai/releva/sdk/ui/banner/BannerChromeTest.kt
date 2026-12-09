@@ -82,6 +82,9 @@ class BannerChromeTest {
     private val closeRingPx get() = (closeTapTargetPx - closeSidePx) / 2
     private val closeMarginPx get() = (8 * density).toInt()
 
+    /** The height of the design [shortDesign] builds, in this fixture's pixels. */
+    private val shortContentPx get() = (SHORT_CONTENT_DP * density).toInt()
+
     /** How far short of the box it is placed in the popup card is capped, on each side. */
     private val gutterPx get() = (16 * density).roundToInt()
 
@@ -1192,6 +1195,95 @@ class BannerChromeTest {
         assertEquals(closeMarginPx, closeBounds.left + closeRingPx)
     }
 
+    // ---- a card shorter than the close control ------------------------------------------------
+
+    /**
+     * Android device QA on 2026-12-08/09 found two ways losing the band broke a SHORT card on the
+     * other SDKs — the band was what used to keep every card taller than the control:
+     *
+     * - sdk-react-native (fixed in its #62): the CLS designs' copy is only ~39dp tall, a
+     *   content-sized card shrank to that, and the card's clip cut the control's tap target to
+     *   48×39, below Android's floor.
+     * - sdk-flutter (fixed in its #31): the card took a minimum height from the STYLED tap
+     *   target, so a larger `closeFontSize` made a short card taller and, the popup being
+     *   centred, moved its content by about 2.8dp. `QA-CLS-05` asserts the content's position is
+     *   independent of the control's styling.
+     *
+     * This SDK passed both rows on the device, by construction rather than by a floor: the
+     * popup's control is a SIBLING of the card on the backdrop, so no card clip reaches it, and
+     * nothing in either card's measurement reads the control's size. The three tests below are
+     * what hold that.
+     */
+    @Test
+    fun `a popup card shorter than the close control keeps the whole tap target`() {
+        val card = showPopup(cssStyles = emptyMap(), design = shortDesign())
+        layoutDialog()
+        val close = popupCloseButton()
+
+        assertEquals("the card is sized by its content", shortContentPx, card.view.height)
+        val target = unclippedBoundsIn(dialogRoot(), close)
+        assertEquals(closeTapTargetPx, target.width())
+        assertEquals(closeTapTargetPx, target.height())
+        assertTrue(
+            "the target must hang below the card for the tap below to mean anything",
+            target.bottom > card.view.y + card.view.height
+        )
+
+        // The backdrop dismisses on a tap too, so swallow its touches: only the control can close it now.
+        dialogRoot().setOnTouchListener { _, _ -> true }
+        tap(dialogRoot(), target.exactCenterX(), target.bottom - 1f)
+        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    /**
+     * The flyout's twin. Its card is docked top to bottom unless the author sizes it, so the same
+     * design cannot shrink it — which is what keeps the control, a CHILD of this card and clipped
+     * by it, in possession of its whole target.
+     */
+    @Test
+    fun `a flyout with a short design keeps its docked height and the whole tap target`() {
+        val card = showFlyout(cssStyles = emptyMap(), displayPosition = "right", design = shortDesign())
+        layoutDialog()
+        val close = flyoutCloseButton(card)
+
+        assertEquals("the design must be the short one", shortContentPx, card.content.height)
+        assertEquals("the card is docked top to bottom, not sized by it", screenHeight, card.view.height)
+        val target = unclippedBoundsIn(dialogRoot(), close)
+        assertEquals(closeTapTargetPx, target.width())
+        assertEquals(closeTapTargetPx, target.height())
+
+        tapAt(close)
+        assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    /**
+     * sdk-flutter's half: the short card's size and the position of the content inside it must not
+     * move with the control's styling. The four values span `closeFontSize`'s clamped range, over
+     * which the painted square grows from 32dp to 44dp — the tap target is 48dp throughout, so
+     * what this pins is that neither the square nor the target reaches the card's measurement.
+     */
+    @Test
+    fun `the close control's size moves neither a short popup's card nor its content`() {
+        val geometry = listOf<Map<String, Any?>>(
+            emptyMap(),
+            mapOf("closeFontSize" to "8"),
+            mapOf("closeFontSize" to "24"),
+            mapOf("closeFontSize" to "26")
+        ).associateWith { cssStyles ->
+            val card = showPopup(cssStyles = cssStyles, design = shortDesign())
+            layoutDialog()
+            val scroller = popupScrollView(card)
+            listOf(
+                card.view.width,
+                card.view.height,
+                card.view.x + scroller.left + card.content.left,
+                card.view.y + scroller.top + card.content.top
+            )
+        }
+
+        assertEquals("$geometry", 1, geometry.values.distinct().size)
+    }
+
     // ---- contentVerticalAlign -----------------------------------------------------------------
 
     @Test
@@ -1497,9 +1589,10 @@ class BannerChromeTest {
         cssStyles: Map<String, Any?>,
         bodyValues: Map<String, Any?> = emptyMap(),
         displayPosition: String? = null,
-        textRows: Int = 1
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
     ): Card {
-        show(banner("popup", cssStyles, displayPosition, bodyValues = bodyValues, textRows = textRows))
+        show(banner("popup", cssStyles, displayPosition, bodyValues, textRows, design))
         val popup = dialogCard()
         return Card(popup, (popup.getChildAt(0) as ScrollView).getChildAt(0))
     }
@@ -1513,9 +1606,10 @@ class BannerChromeTest {
     private fun showFlyout(
         cssStyles: Map<String, Any?>,
         displayPosition: String?,
-        textRows: Int = 1
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
     ): Card {
-        show(banner("flyout", cssStyles, displayPosition, textRows = textRows))
+        show(banner("flyout", cssStyles, displayPosition, textRows = textRows, design = design))
         val flyout = dialogCard()
         return Card(flyout, flyoutScrollView(flyout).getChildAt(0))
     }
@@ -1531,6 +1625,41 @@ class BannerChromeTest {
     /** [view]'s bounds in [ancestor]'s own coordinates. */
     private fun boundsIn(ancestor: View, view: View): Rect =
         Rect(0, 0, view.width, view.height).also { (ancestor as ViewGroup).offsetDescendantRectToMyCoords(view, it) }
+
+    /**
+     * What is left of [view]'s bounds in [ancestor]'s coordinates once every clip between the two
+     * has cut it — the visible tap target, rather than the one the
+     * `LayoutParams` ask for. A `ViewGroup` clips its children to its own bounds, or to its
+     * padding box where `clipToPadding` is set, and the popup's card also clips them to the
+     * rounded outline its background emits.
+     *
+     * The walk stops at [ancestor] because a dialog's decor view above it is never measured in
+     * this harness — [layoutDialog] lays out the dialog's own root and no more — so its zero
+     * bounds would read as a clip that cuts everything away.
+     */
+    private fun unclippedBoundsIn(ancestor: View, view: View): Rect {
+        val bounds = Rect(0, 0, view.width, view.height)
+        var child = view
+        while (child !== ancestor) {
+            val parent = child.parent as? ViewGroup ?: break
+            bounds.offset(
+                child.left + child.translationX.toInt(),
+                child.top + child.translationY.toInt()
+            )
+            val fits = when {
+                !parent.clipChildren && !parent.clipToOutline -> true
+                parent.clipToPadding -> bounds.intersect(
+                    parent.paddingLeft, parent.paddingTop,
+                    parent.width - parent.paddingRight, parent.height - parent.paddingBottom
+                )
+                else -> bounds.intersect(0, 0, parent.width, parent.height)
+            }
+            // `Rect.intersect` leaves the rect untouched when there is no overlap at all.
+            if (!fits) return Rect()
+            child = parent
+        }
+        return bounds
+    }
 
     /**
      * A banner's scroll view, driven through a real measure and layout pass so that where the
@@ -1657,17 +1786,22 @@ class BannerChromeTest {
         cssStyles: Map<String, Any?>,
         displayPosition: String?,
         bodyValues: Map<String, Any?> = emptyMap(),
-        textRows: Int = 1
+        textRows: Int = 1,
+        design: Map<String, Any?>? = null
     ) = BannerResponse(
         token = "chrome-$displayType-${tokenCounter++}",
         displayType = displayType,
         cssSelector = TARGET_SELECTOR,
         displayPosition = displayPosition,
         cssStyles = cssStyles,
-        design = designWithText(bodyValues, textRows)
+        design = design ?: designWithText(bodyValues, textRows)
     )
 
-    private fun designWithText(bodyValues: Map<String, Any?>, rows: Int = 1): Map<String, Any?> = mapOf(
+    private fun designWithText(
+        bodyValues: Map<String, Any?>,
+        rows: Int = 1,
+        contentValues: Map<String, Any?> = mapOf("text" to "<p>Chrome</p>")
+    ): Map<String, Any?> = mapOf(
         "body" to mapOf(
             "rows" to List(rows) {
                 mapOf(
@@ -1676,7 +1810,7 @@ class BannerChromeTest {
                             "contents" to listOf(
                                 mapOf(
                                     "type" to "text",
-                                    "values" to mapOf("text" to "<p>Chrome</p>")
+                                    "values" to contentValues
                                 )
                             )
                         )
@@ -1688,8 +1822,26 @@ class BannerChromeTest {
         )
     )
 
+    /**
+     * A design exactly [SHORT_CONTENT_DP] tall whatever this harness's font metrics are, which a
+     * row of copy is not: `DesignRenderer.buildText` returns a bare `View` for blank copy, and a
+     * bare `View` measures to nothing under the UNSPECIFIED height spec a `ScrollView` hands its
+     * child, so the whole of the design's height is the `containerPadding` above it.
+     */
+    private fun shortDesign(): Map<String, Any?> = designWithText(
+        bodyValues = emptyMap(),
+        contentValues = mapOf("text" to "", "containerPadding" to "${SHORT_CONTENT_DP}px 0px 0px 0px")
+    )
+
     private companion object {
         const val TARGET_SELECTOR = "#home-content"
+
+        /**
+         * What the CLS designs' copy measured on the device, and the height of [shortDesign]'s
+         * design: under the control's 48dp tap target, which is the condition both of the device
+         * failures this suite guards against needed.
+         */
+        const val SHORT_CONTENT_DP = 39
 
         /** All nine keys, each carrying the value documented as its default. */
         val DOCUMENTED_DEFAULTS = mapOf<String, Any?>(
