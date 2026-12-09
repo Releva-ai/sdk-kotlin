@@ -1229,7 +1229,8 @@ class BannerChromeTest {
             target.bottom > card.view.y + card.view.height
         )
 
-        // And the part of it that hangs below the card still dismisses the popup.
+        // The backdrop dismisses on a tap too, so swallow its touches: only the control can close it now.
+        dialogRoot().setOnTouchListener { _, _ -> true }
         tap(dialogRoot(), target.exactCenterX(), target.bottom - 1f)
         assertEquals(false, ShadowDialog.getLatestDialog().isShowing)
     }
@@ -1256,13 +1257,13 @@ class BannerChromeTest {
     }
 
     /**
-     * sdk-flutter's half: the short card's size and the position of the copy inside it must not
+     * sdk-flutter's half: the short card's size and the position of the content inside it must not
      * move with the control's styling. The four values span `closeFontSize`'s clamped range, over
      * which the painted square grows from 32dp to 44dp — the tap target is 48dp throughout, so
      * what this pins is that neither the square nor the target reaches the card's measurement.
      */
     @Test
-    fun `the close control's size moves neither a short popup's card nor its copy`() {
+    fun `the close control's size moves neither a short popup's card nor its content`() {
         val geometry = listOf<Map<String, Any?>>(
             emptyMap(),
             mapOf("closeFontSize" to "8"),
@@ -1627,7 +1628,7 @@ class BannerChromeTest {
 
     /**
      * What is left of [view]'s bounds in [ancestor]'s coordinates once every clip between the two
-     * has cut it — the tap target a finger can actually reach, rather than the one the
+     * has cut it — the visible tap target, rather than the one the
      * `LayoutParams` ask for. A `ViewGroup` clips its children to its own bounds, or to its
      * padding box where `clipToPadding` is set, and the popup's card also clips them to the
      * rounded outline its background emits.
